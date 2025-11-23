@@ -1,21 +1,35 @@
 library(shiny)
 library(httr2)
 
-# Read config from env vars
+# ---- Config from environment ----
 csip_client_id     <- Sys.getenv("CSIP_CLIENT_ID")
 csip_client_secret <- Sys.getenv("CSIP_CLIENT_SECRET")
 csip_auth_url      <- Sys.getenv("CSIP_AUTH_URL")
 csip_token_url     <- Sys.getenv("CSIP_TOKEN_URL")
 csip_redirect_uri  <- Sys.getenv("CSIP_REDIRECT_URI")
 csip_scope         <- Sys.getenv("CSIP_SCOPE", "openid profile email")
+csip_userinfo_url  <- Sys.getenv("CSIP_USERINFO_URL")
 
+# httr2 oauth client (no auth_url/redirect_uri args here)
 csip_client <- oauth_client(
-  id           = csip_client_id,
-  token_url    = csip_token_url,
-  secret       = csip_client_secret,
-  auth_url     = csip_auth_url,
-  redirect_uri = csip_redirect_uri
+  id        = csip_client_id,
+  token_url = csip_token_url,
+  secret    = csip_client_secret
 )
+
+# Helper: exchange authorization code for token (confidential client)
+exchange_code_for_token <- function(code) {
+  request(csip_token_url) |>
+    req_body_form(
+      grant_type    = "authorization_code",
+      code          = code,
+      redirect_uri  = csip_redirect_uri
+    ) |>
+    # Confidential client: client_id + client_secret in basic auth
+    req_auth_basic(csip_client_id, csip_client_secret) |>
+    req_perform() |>
+    resp_body_json()
+}
 
 ui <- fluidPage(
   uiOutput("auth_ui"),
@@ -24,32 +38,33 @@ ui <- fluidPage(
 
 server <- function(input, output, session) {
   
-  # store tokens in the Shiny session
+  # store token payload in the Shiny session
   user_token <- reactiveVal(NULL)
   
+  # 1) On each session, check if we've been redirected back with ?code=...
   observe({
-    # Check if we just came back from CSI with ?code=...
     query <- parseQueryString(session$clientData$url_search)
-    if (!is.null(query$code) && is.null(user_token())) {
-      # Exchange code for tokens
-      req <- oauth_flow_auth_code(
-        client  = csip_client,
-        auth_code = query$code,
-        redirect_uri = csip_redirect_uri
-      )
-      user_token(req)
+    code  <- query$code
+    
+    if (!is.null(code) && is.null(user_token())) {
+      # exchange code for tokens
+      token <- exchange_code_for_token(code)
+      user_token(token)
     }
   })
   
-  # UI: login vs logged in
+  # 2) UI: login vs logged in
   output$auth_ui <- renderUI({
     if (is.null(user_token())) {
-      # Build auth URL with state for CSRF + redirect back to this app
-      auth_url <- oauth_flow_auth_code_url(
-        client  = csip_client,
-        scope   = csip_scope
+      # Build login URL to CSI
+      login_url <- oauth_flow_auth_code_url(
+        client       = csip_client,
+        auth_url     = csip_auth_url,
+        redirect_uri = csip_redirect_uri,
+        scope        = csip_scope
       )
-      tags$a(href = auth_url, "Log in with CSI Pacific")
+      
+      tags$a(href = login_url, "Log in with CSI Pacific")
     } else {
       tagList(
         tags$p("Logged in via CSI Pacific"),
@@ -58,23 +73,30 @@ server <- function(input, output, session) {
     }
   })
   
-  # Example call with the access token (userinfo or your own API)
+  # 3) Example: show userinfo from access token
   output$whoami <- renderPrint({
     token <- user_token()
     if (is.null(token)) return("Not logged in")
     
-    # Example: call your userinfo endpoint if you have one
-    req <- request(Sys.getenv("CSIP_USERINFO_URL")) |>
-      req_auth_bearer_token(token = token$access_token)
+    access_token <- token$access_token
+    if (is.null(access_token)) return(token)  # debug: show raw payload
+    
+    if (is.null(csip_userinfo_url) || csip_userinfo_url == "") {
+      return(list(message = "No CSIP_USERINFO_URL set", token = token))
+    }
+    
+    req <- request(csip_userinfo_url) |>
+      req_auth_bearer_token(access_token)
     
     resp <- req_perform(req)
     resp_body_json(resp)
   })
   
+  # 4) Logout: clear token (optional URL cleanup)
   observeEvent(input$logout, {
     user_token(NULL)
-    # Optional: redirect to a clean URL without ?code
-    session$sendCustomMessage("reload", list())
+    # Optional: just reload the page w/o ?code=. Comment out if you don't have JS handler.
+    # session$sendCustomMessage("reload", list())
   })
 }
 
