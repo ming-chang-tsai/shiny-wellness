@@ -1,0 +1,10 @@
+name: csip-oauth-confidential
+title:
+username: ming-chang-tsai
+account: ming-chang-tsai
+server: connect.posit.cloud
+hostUrl: https://api.connect.posit.cloud/v1
+appId: 019ab7fa-03f2-a1c5-4313-55254b6756e8
+bundleId:
+url: https://connect.posit.cloud/ming-chang-tsai/content/019ab7fa-03f2-a1c5-4313-55254b6756e8
+version: 1
