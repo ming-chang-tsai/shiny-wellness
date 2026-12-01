@@ -5,6 +5,8 @@ library(jsonlite)
 library(shinyjs)
 library(DT)
 
+# testing
+
 # ---- CSIP/Warehouse constants ----
 SITE_URL            <- "https://apps.csipacific.ca"
 SPORT_ORG_ENDPOINT  <- "/api/registration/organization/"
